@@ -9112,6 +9112,7 @@ dependencies = [
  "base64 0.23.1",
  "cbc",
  "clap",
+ "diesel",
  "directories",
  "eframe",
  "egui",

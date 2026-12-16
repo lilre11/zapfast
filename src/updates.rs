@@ -34,8 +34,18 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
     )
 };
 
-/// An updater on the proxy-aware reqwest client.
+/// Whether this build can update itself. This private build cannot: it never
+/// asks GitHub for releases and never downloads or installs one, so the code
+/// that runs is only ever the code that was reviewed and built. Update it by
+/// building a newer reviewed version.
+pub const ENABLED: bool = false;
+
+/// An updater on the proxy-aware reqwest client. Refuses in this build, so no
+/// path through the app can check, download or install a release.
 pub fn updater() -> anyhow::Result<Updater> {
+    if !ENABLED {
+        anyhow::bail!("This private build does not update itself");
+    }
     crate::proxy::https_ready();
     let mut builder = reqwest::blocking::Client::builder();
     if let Some(proxy) = crate::proxy::reqwest_proxy() {
@@ -56,7 +66,8 @@ mod tests {
     }
 
     #[test]
-    fn the_updater_starts_on_github() {
-        assert!(updater().unwrap().source().is_github());
+    fn this_build_never_updates_itself() {
+        assert!(!ENABLED);
+        assert!(updater().is_err());
     }
 }

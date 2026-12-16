@@ -116,6 +116,9 @@ pub fn populate(app: &mut App) -> Result<()> {
         })
         .collect();
     app.settings.giphy_key = "offline-demo".into();
+    // The tour shows link cards, which this build leaves off until asked; the
+    // demo answers them offline.
+    app.settings.fetch_link_previews = true;
     app.gif_results = gifs;
     app.gif_pending = false;
     app.gif_error = None;

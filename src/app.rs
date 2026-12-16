@@ -7250,6 +7250,7 @@ impl App {
             .clone()
             .filter(|chat| {
                 self.editing.is_none()
+                    && self.settings.fetch_link_previews
                     && !self.link_previews_disabled
                     && self.chat(chat).is_some_and(Chat::can_send)
             })
@@ -7292,7 +7293,11 @@ impl App {
     /// The composer's preview while it belongs to `text` in `chat` of the
     /// account on screen, and previews may be shown.
     fn preview_for(&self, chat: &str, text: &str) -> Option<&ComposerPreview> {
-        if self.link_previews_disabled || self.editing.is_some() || !self.pending.is_empty() {
+        if !self.settings.fetch_link_previews
+            || self.link_previews_disabled
+            || self.editing.is_some()
+            || !self.pending.is_empty()
+        {
             return None;
         }
         let url = composer_link(text)?;
@@ -7813,7 +7818,8 @@ impl App {
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
-        if self.settings.check_for_updates
+        if crate::updates::ENABLED
+            && self.settings.check_for_updates
             && !self.backend.is_offline()
             && self
                 .last_update_check
@@ -7870,7 +7876,8 @@ impl App {
     }
 
     fn maybe_download_update(&mut self) {
-        if !self.settings.check_for_updates
+        if !crate::updates::ENABLED
+            || !self.settings.check_for_updates
             || !self.settings.download_updates_automatically
             || self.update.is_none()
             || !matches!(self.update_download, crate::updates::DownloadState::Idle)
@@ -7884,6 +7891,9 @@ impl App {
     }
 
     fn download_update(&mut self) {
+        if !crate::updates::ENABLED {
+            return;
+        }
         if !matches!(
             self.update_download,
             crate::updates::DownloadState::Idle | crate::updates::DownloadState::Failed(_)
@@ -14280,7 +14290,14 @@ mod tests {
 
     fn app() -> App {
         let root = std::env::temp_dir().join(format!("zapfast-app-{}", std::process::id()));
-        App::headless(AppDirs::under(&root), Settings::default()).0
+        // Upstream previews links unless the phone says not to; the tests
+        // here describe that behaviour, so they turn this build's off-by-
+        // default setting on.
+        let settings = Settings {
+            fetch_link_previews: true,
+            ..Settings::default()
+        };
+        App::headless(AppDirs::under(&root), settings).0
     }
 
     #[test]
@@ -21469,42 +21486,35 @@ mod tests {
         );
     }
 
+    /// This build never downloads a release, even with every update setting
+    /// on, an update announced and a portable copy that could take it.
     #[test]
-    fn automatic_updates_require_opt_in_and_explicit_restart() {
-        use crate::updates::{DownloadState, Installation, Kind, Prepared};
+    fn this_build_never_downloads_an_update() {
+        use crate::updates::{DownloadState, Installation, Kind};
         let mut app = app();
-        let ctx = egui::Context::default();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
         app.update = Some(crate::updates::Release {
             version: "99.0.0".into(),
             url: "https://github.com/crmne/zapfast/releases/latest".into(),
             published_at: None,
         });
-        app.update_support = Some(Err("Use your package manager".into()));
-        app.settings.download_updates_automatically = true;
-        app.maybe_download_update();
-        assert!(matches!(app.update_download, DownloadState::Idle));
-        let installation = Installation {
+        app.update_support = Some(Ok(Installation {
             executable: PathBuf::from("/fixture/zapfast"),
             kind: Kind::Portable,
-        };
-        app.update_support = Some(Ok(installation.clone()));
-        app.settings.download_updates_automatically = false;
-        app.maybe_download_update();
-        assert!(matches!(app.update_download, DownloadState::Idle));
+        }));
+        app.settings.check_for_updates = true;
         app.settings.download_updates_automatically = true;
         app.maybe_download_update();
-        assert!(matches!(
-            app.update_download,
-            DownloadState::Downloading { .. }
-        ));
-        app.update_download =
-            DownloadState::Ready(Box::new(Prepared::sample(installation, "99.0.0")));
-        app.maybe_download_update();
-        assert!(matches!(app.update_download, DownloadState::Ready(_)));
-        assert!(!app.quit_requested);
-        app.apply(Action::InstallUpdate, &ctx);
-        assert!(matches!(app.update_download, DownloadState::Installing));
-        assert!(!app.quit_requested, "wait for the helper before closing");
+        app.download_update();
+        assert!(matches!(app.update_download, DownloadState::Idle));
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::DownloadUpdate { .. } | Command::CheckForUpdates
+            )),
+            "no update command reaches the network"
+        );
     }
 
     #[test]
@@ -24029,6 +24039,23 @@ mod tests {
         })
     }
 
+    /// This build never opens a typed link's page until the setting is on.
+    #[test]
+    fn composer_preview_is_not_fetched_while_the_setting_is_off() {
+        let mut app = app();
+        app.settings.fetch_link_previews = false;
+        app.link_previews_disabled = false;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.chats
+            .push(Chat::new(PREVIEW_CHAT.into(), "Fixture".into()));
+        app.open_chat(PREVIEW_CHAT.into());
+        rest_on(&mut app, "hi https://ex.com/a", 0.0);
+        assert!(preview_fetches(&mut commands).is_empty());
+        assert!(app.shown_preview().is_none());
+        assert!(!Settings::default().fetch_link_previews);
+    }
+
     /// A link typed in the composer is asked for once the text has rested
     /// for half a second, and not before.
     #[test]
@@ -24255,6 +24282,7 @@ mod tests {
     fn composer_preview_hidden_answer_leaves_other_account_alone() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _hidden_commands) = two_accounts(directory.path());
+        app.settings.fetch_link_previews = true;
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         app.chats

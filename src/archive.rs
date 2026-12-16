@@ -20,6 +20,7 @@ pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
 pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key};
+pub(crate) use encryption::{key_pragma, open_session, session_key, session_unlocks};
 mod favorites;
 pub use favorites::Favorite;
 mod labels;

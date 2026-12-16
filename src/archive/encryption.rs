@@ -270,6 +270,39 @@ fn unlock(connection: Connection, key: &[u8; 32]) -> Result<Connection> {
     Ok(connection)
 }
 
+/// The key for the WhatsApp session database beside an archive: the same OS
+/// keyring key as the archive in that folder, so moving or removing an
+/// account's folder carries or drops both together.
+pub(crate) fn session_key(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
+    key_for(path)
+}
+
+/// The statement that keys a fresh SQLCipher connection with `key`. It must be
+/// the first statement on the connection.
+pub(crate) fn key_pragma(key: &[u8; 32]) -> Zeroizing<String> {
+    let literal = key_literal(key);
+    let mut pragma = Zeroizing::new(String::with_capacity(literal.len() + 20));
+    pragma.push_str("PRAGMA key = \"");
+    pragma.push_str(&literal);
+    pragma.push_str("\";");
+    pragma
+}
+
+/// Whether the session database at `path` opens with `key`. A missing, empty or
+/// plaintext session counts as opening, since it is encrypted on first use.
+pub(crate) fn session_unlocks(path: &Path, key: &[u8; 32]) -> Result<bool> {
+    if plaintext(path)? {
+        return Ok(true);
+    }
+    Ok(keyed(path, key).is_ok())
+}
+
+/// Encrypts a plaintext session database in place, as an archive is, and
+/// returns a verified keyed connection to it. Never falls back to plaintext.
+pub(crate) fn open_session(path: &Path, key: &[u8; 32]) -> Result<Connection> {
+    open(path, key)
+}
+
 fn private_file(path: &Path) -> Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);

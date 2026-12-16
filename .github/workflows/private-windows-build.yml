@@ -1,0 +1,49 @@
+# Builds the private ZapFast for Windows: session encrypted at rest, no
+# self-updater, link previews off by default. Run it from the Actions tab
+# ("Run workflow"), or push to main or private-build. The result is a zip
+# under the run's Artifacts.
+name: Private Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, private-build]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    # A cold Windows build of ZapFast takes most of an hour.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      # rust-toolchain.toml pins the compiler this resolves to.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --locked --release
+      # The privacy changes, tested on Windows with the release build's
+      # dependencies: the encrypted session store, the disabled updater and
+      # the defaults.
+      - name: Test the privacy changes
+        run: >-
+          cargo test --locked --release --lib --
+          device_store
+          this_build_never
+          unknown_and_missing_fields_are_tolerated
+          composer_preview
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "zapfast-private-windows-x64"
+          New-Item -ItemType Directory -Force "dist\$name" | Out-Null
+          Copy-Item target\release\zapfast.exe, README.md, LICENSE, THIRD-PARTY-NOTICES.md, PRIVATE-BUILD.md "dist\$name\"
+          (Get-FileHash "dist\$name\zapfast.exe" -Algorithm SHA256).Hash | Out-File "dist\$name\zapfast.exe.sha256" -Encoding ascii
+          git rev-parse HEAD | Out-File "dist\$name\built-from-commit.txt" -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zapfast-private-windows-x64
+          path: dist/zapfast-private-windows-x64
+          retention-days: 30
