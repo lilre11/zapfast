@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn this_build_never_updates_itself() {
-        assert!(!ENABLED);
+        const { assert!(!ENABLED) };
         assert!(updater().is_err());
     }
 }
